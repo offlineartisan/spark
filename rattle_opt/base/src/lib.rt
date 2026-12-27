@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`) scalar base kernels
+//! modeling `sparkjsdev/spark` `rust/spark-lib/src/ordering.rs`:
+//! - `spark_morton16_batch_base`: delegates directly to `arborx_kernels::morton64_batch_base`
+//! - `spark_morton32_split_scalar/batch_base`: 128-bit Morton index as `(lo, hi)` `u64` limbs
+//! - `spark_morton64_split_scalar/batch_base`: 192-bit Morton index as `(l0, l1, l2)` `u64` limbs
+
+use arborx_kernels::morton64_batch_base;
+use dsp_core::expand_bits2_u64;
+
+ghost { from native.List use get_or };
+
+#[inline(always)]
+pub fn spark_morton16_batch_base(x: &[u64], y: &[u64], z: &[u64], out: &mut [u64])
+    requires { (length y.now ≡ length x.now) × (length z.now ≡ length x.now) × (length out.old ≡ length x.now) }
+    ensures len { length out.new ≡ length x.now }
+    ensures elems {
+        (k : ℕ) → k < length x.now →
+            get_or out.new k 0 ≡ specs.spark_morton16_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+{
+    morton64_batch_base(z, y, x, out);
+}
+
+#[inline(always)]
+pub fn spark_morton32_lo_scalar(x: u64, y: u64, z: u64) -> u64
+    ensures { result ≡ specs.spark_morton32_lo_spec x y z }
+{
+    let ex_lo = expand_bits2_u64(x & 0x1f_ffff_u64) | (expand_bits2_u64(x >> 21) << 63);
+    let ey_lo = expand_bits2_u64(y & 0x1f_ffff_u64) | (expand_bits2_u64(y >> 21) << 63);
+    let ez_lo = expand_bits2_u64(z & 0x1f_ffff_u64) | (expand_bits2_u64(z >> 21) << 63);
+    ex_lo | (ey_lo << 1) | (ez_lo << 2)
+}
+
+#[inline(always)]
+pub fn spark_morton32_hi_scalar(x: u64, y: u64, z: u64) -> u64
+    ensures { result ≡ specs.spark_morton32_hi_spec x y z }
+{
+    let ex_hi = expand_bits2_u64(x >> 21) >> 1;
+    let ey_lo = expand_bits2_u64(y & 0x1f_ffff_u64) | (expand_bits2_u64(y >> 21) << 63);
+    let ey_hi = expand_bits2_u64(y >> 21) >> 1;
+    let ez_lo = expand_bits2_u64(z & 0x1f_ffff_u64) | (expand_bits2_u64(z >> 21) << 63);
+    let ez_hi = expand_bits2_u64(z >> 21) >> 1;
+    ex_hi | ((ey_hi << 1) | (ey_lo >> 63)) | ((ez_hi << 2) | (ez_lo >> 62))
+}
+
+#[inline(never)]
+pub fn spark_morton32_batch_base(
+    x: &[u64],
+    y: &[u64],
+    z: &[u64],
+    out_lo: &mut [u64],
+    out_hi: &mut [u64],
+)
+    requires {
+        (length y.now ≡ length x.now)
+            × (length z.now ≡ length x.now)
+            × (length out_lo.old ≡ length x.now)
+            × (length out_hi.old ≡ length x.now)
+    }
+    ensures len_lo { length out_lo.new ≡ length x.now }
+    ensures len_hi { length out_hi.new ≡ length x.now }
+    ensures elems_lo {
+        (k : ℕ) → k < length x.now →
+            get_or out_lo.new k 0 ≡ specs.spark_morton32_lo_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+    ensures elems_hi {
+        (k : ℕ) → k < length x.now →
+            get_or out_hi.new k 0 ≡ specs.spark_morton32_hi_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+{
+    let n = x.len();
+    let mut i: usize = 0;
+    'm32_base: while i < n {
+        let vx = x[i];
+        let vy = y[i];
+        let vz = z[i];
+        out_lo[i] = spark_morton32_lo_scalar(vx, vy, vz);
+        out_hi[i] = spark_morton32_hi_scalar(vx, vy, vz);
+        i += 1;
+    }
+}
+
+#[inline(always)]
+pub fn spark_morton64_l0_scalar(x: u64, y: u64, z: u64) -> u64
+    ensures { result ≡ specs.spark_morton64_l0_spec x y z }
+{
+    let ex0 = expand_bits2_u64(x & 0x1f_ffff_u64) | (expand_bits2_u64((x >> 21) & 0x1f_ffff_u64) << 63);
+    let ey0 = expand_bits2_u64(y & 0x1f_ffff_u64) | (expand_bits2_u64((y >> 21) & 0x1f_ffff_u64) << 63);
+    let ez0 = expand_bits2_u64(z & 0x1f_ffff_u64) | (expand_bits2_u64((z >> 21) & 0x1f_ffff_u64) << 63);
+    ex0 | (ey0 << 1) | (ez0 << 2)
+}
+
+#[inline(always)]
+pub fn spark_morton64_l1_scalar(x: u64, y: u64, z: u64) -> u64
+    ensures { result ≡ specs.spark_morton64_l1_spec x y z }
+{
+    let ex1 = (expand_bits2_u64((x >> 21) & 0x1f_ffff_u64) >> 1) | (expand_bits2_u64((x >> 42) & 0x1f_ffff_u64) << 62);
+    let ey0 = expand_bits2_u64(y & 0x1f_ffff_u64) | (expand_bits2_u64((y >> 21) & 0x1f_ffff_u64) << 63);
+    let ey1 = (expand_bits2_u64((y >> 21) & 0x1f_ffff_u64) >> 1) | (expand_bits2_u64((y >> 42) & 0x1f_ffff_u64) << 62);
+    let ez0 = expand_bits2_u64(z & 0x1f_ffff_u64) | (expand_bits2_u64((z >> 21) & 0x1f_ffff_u64) << 63);
+    let ez1 = (expand_bits2_u64((z >> 21) & 0x1f_ffff_u64) >> 1) | (expand_bits2_u64((z >> 42) & 0x1f_ffff_u64) << 62);
+    ex1 | ((ey1 << 1) | (ey0 >> 63)) | ((ez1 << 2) | (ez0 >> 62))
+}
+
+#[inline(always)]
+pub fn spark_morton64_l2_scalar(x: u64, y: u64, z: u64) -> u64
+    ensures { result ≡ specs.spark_morton64_l2_spec x y z }
+{
+    let ex2 = (expand_bits2_u64((x >> 42) & 0x1f_ffff_u64) >> 2) | (expand_bits2_u64((x >> 63) & 1u64) << 61);
+    let ey1 = (expand_bits2_u64((y >> 21) & 0x1f_ffff_u64) >> 1) | (expand_bits2_u64((y >> 42) & 0x1f_ffff_u64) << 62);
+    let ey2 = (expand_bits2_u64((y >> 42) & 0x1f_ffff_u64) >> 2) | (expand_bits2_u64((y >> 63) & 1u64) << 61);
+    let ez1 = (expand_bits2_u64((z >> 21) & 0x1f_ffff_u64) >> 1) | (expand_bits2_u64((z >> 42) & 0x1f_ffff_u64) << 62);
+    let ez2 = (expand_bits2_u64((z >> 42) & 0x1f_ffff_u64) >> 2) | (expand_bits2_u64((z >> 63) & 1u64) << 61);
+    ex2 | ((ey2 << 1) | (ey1 >> 63)) | ((ez2 << 2) | (ez1 >> 62))
+}
+
+#[inline(never)]
+pub fn spark_morton64_batch_base(
+    x: &[u64],
+    y: &[u64],
+    z: &[u64],
+    out_l0: &mut [u64],
+    out_l1: &mut [u64],
+    out_l2: &mut [u64],
+)
+    requires {
+        (length y.now ≡ length x.now)
+            × (length z.now ≡ length x.now)
+            × (length out_l0.old ≡ length x.now)
+            × (length out_l1.old ≡ length x.now)
+            × (length out_l2.old ≡ length x.now)
+    }
+    ensures len_l0 { length out_l0.new ≡ length x.now }
+    ensures len_l1 { length out_l1.new ≡ length x.now }
+    ensures len_l2 { length out_l2.new ≡ length x.now }
+    ensures elems_l0 {
+        (k : ℕ) → k < length x.now →
+            get_or out_l0.new k 0 ≡ specs.spark_morton64_l0_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+    ensures elems_l1 {
+        (k : ℕ) → k < length x.now →
+            get_or out_l1.new k 0 ≡ specs.spark_morton64_l1_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+    ensures elems_l2 {
+        (k : ℕ) → k < length x.now →
+            get_or out_l2.new k 0 ≡ specs.spark_morton64_l2_spec (get_or x.now k 0) (get_or y.now k 0) (get_or z.now k 0)
+    }
+{
+    let n = x.len();
+    let mut i: usize = 0;
+    'm64_base: while i < n {
+        let vx = x[i];
+        let vy = y[i];
+        let vz = z[i];
+        out_l0[i] = spark_morton64_l0_scalar(vx, vy, vz);
+        out_l1[i] = spark_morton64_l1_scalar(vx, vy, vz);
+        out_l2[i] = spark_morton64_l2_scalar(vx, vy, vz);
+        i += 1;
+    }
+}
+
+#[test]
+fn test_spark_base_smoke() {
+    let x = [0u64, 1, 0, 0, 1u64 << 21];
+    let y = [0u64, 0, 1, 0, 0];
+    let z = [0u64, 0, 0, 1, 0];
+    let mut out16 = [0u64; 5];
+    spark_morton16_batch_base(&x, &y, &z, &mut out16);
+    assert_eq!(out16[0], 0);
+    assert_eq!(out16[1], 1);
+    assert_eq!(out16[2], 2);
+    assert_eq!(out16[3], 4);
+
+    let mut lo = [0u64; 5];
+    let mut hi = [0u64; 5];
+    spark_morton32_batch_base(&x, &y, &z, &mut lo, &mut hi);
+    assert_eq!(lo[1], 1);
+    assert_eq!(lo[2], 2);
+    assert_eq!(lo[3], 4);
+    assert_eq!(lo[4], 1u64 << 63);
+    assert_eq!(hi[4], 0);
+
+    let mut l0 = [0u64; 5];
+    let mut l1 = [0u64; 5];
+    let mut l2 = [0u64; 5];
+    spark_morton64_batch_base(&x, &y, &z, &mut l0, &mut l1, &mut l2);
+    assert_eq!(l0[4], 1u64 << 63);
+    assert_eq!(l1[4], 0);
+    assert_eq!(l2[4], 0);
+}

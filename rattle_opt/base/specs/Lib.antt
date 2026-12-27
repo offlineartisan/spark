@@ -1,0 +1,87 @@
+-- SPDX-License-Identifier: MIT
+-- Specifications for spark ordering.rs 3D Morton kernels (Regime A, exact integer).
+-- Directly reuses Rattle.dsp_core.specs.Morton and Rattle.dsp_core.specs.Lanes.
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌
+from native.Bits use test_bit
+from native.Bool use eqb, ltb
+pub from Rattle.dsp_core.specs.Lanes use U64_MOD
+pub from Rattle.dsp_core.specs.Morton use expand2_u64, morton64_spec, shl64
+from std.Bool use Bool, false, true, ◌&&◌
+
+-- Spark orders (x, y, z) as x at bit 0, y at bit 1, z at bit 2.
+-- For 16-bit and 21-bit inputs this is morton64_spec z y x.
+abbrev pub spark_morton16_spec : ℕ → ℕ → ℕ → ℕ
+spark_morton16_spec x y z = morton64_spec z y x
+
+-- Logical right shift on ℕ (div by 2^k).
+abbrev pub shr64 : ℕ → ℕ → ℕ
+shr64 x k = x / (2 ^ k)
+
+-- 32-bit coordinate expansion split into two u64 limbs (lo: bits 0..63, hi: bits 64..127).
+-- Matches both spark ordering.rs expand3_24 / expand3_32 and BMI2 _pdep_u64 21+11 split.
+abbrev pub expand3_32_lo_spec : ℕ → ℕ
+expand3_32_lo_spec v =
+    let lo = expand2_u64 (bit_and v 0x1fffff) in
+    let hi = expand2_u64 (shr64 v 21) in
+    bit_or lo (shl64 hi 63)
+
+abbrev pub expand3_32_hi_spec : ℕ → ℕ
+expand3_32_hi_spec v =
+    let hi = expand2_u64 (shr64 v 21) in
+    shr64 hi 1
+
+-- 128-bit 3D Morton index (little-endian pair of u64 limbs) for spark morton_coord24/32_to_index.
+abbrev pub spark_morton32_lo_spec : ℕ → ℕ → ℕ → ℕ
+spark_morton32_lo_spec x y z =
+    bit_or
+        (bit_or (expand3_32_lo_spec x) (shl64 (expand3_32_lo_spec y) 1))
+        (shl64 (expand3_32_lo_spec z) 2)
+
+abbrev pub spark_morton32_hi_spec : ℕ → ℕ → ℕ → ℕ
+spark_morton32_hi_spec x y z =
+    let ey_hi = bit_or (shl64 (expand3_32_hi_spec y) 1) (shr64 (expand3_32_lo_spec y) 63) in
+    let ez_hi = bit_or (shl64 (expand3_32_hi_spec z) 2) (shr64 (expand3_32_lo_spec z) 62) in
+    bit_or (bit_or (expand3_32_hi_spec x) ey_hi) ez_hi
+
+-- 64-bit coordinate expansion split into three u64 limbs (192-bit LE), 4x21-bit chunks.
+abbrev pub expand3_64_l0_spec : ℕ → ℕ
+expand3_64_l0_spec v =
+    let c0 = expand2_u64 (bit_and v 0x1fffff) in
+    let c1 = expand2_u64 (bit_and (shr64 v 21) 0x1fffff) in
+    bit_or c0 (shl64 c1 63)
+
+abbrev pub expand3_64_l1_spec : ℕ → ℕ
+expand3_64_l1_spec v =
+    let c1 = expand2_u64 (bit_and (shr64 v 21) 0x1fffff) in
+    let c2 = expand2_u64 (bit_and (shr64 v 42) 0x1fffff) in
+    bit_or (shr64 c1 1) (shl64 c2 62)
+
+abbrev pub expand3_64_l2_spec : ℕ → ℕ
+expand3_64_l2_spec v =
+    let c2 = expand2_u64 (bit_and (shr64 v 42) 0x1fffff) in
+    let c3 = expand2_u64 (bit_and (shr64 v 63) 1) in
+    bit_or (shr64 c2 2) (shl64 c3 61)
+
+abbrev pub spark_morton64_l0_spec : ℕ → ℕ → ℕ → ℕ
+spark_morton64_l0_spec x y z =
+    bit_or
+        (bit_or (expand3_64_l0_spec x) (shl64 (expand3_64_l0_spec y) 1))
+        (shl64 (expand3_64_l0_spec z) 2)
+
+abbrev pub spark_morton64_l1_spec : ℕ → ℕ → ℕ → ℕ
+spark_morton64_l1_spec x y z =
+    let ey1 = bit_or (shl64 (expand3_64_l1_spec y) 1) (shr64 (expand3_64_l0_spec y) 63) in
+    let ez1 = bit_or (shl64 (expand3_64_l1_spec z) 2) (shr64 (expand3_64_l0_spec z) 62) in
+    bit_or (bit_or (expand3_64_l1_spec x) ey1) ez1
+
+abbrev pub spark_morton64_l2_spec : ℕ → ℕ → ℕ → ℕ
+spark_morton64_l2_spec x y z =
+    let ey2 = bit_or (shl64 (expand3_64_l2_spec y) 1) (shr64 (expand3_64_l1_spec y) 63) in
+    let ez2 = bit_or (shl64 (expand3_64_l2_spec z) 2) (shr64 (expand3_64_l1_spec z) 62) in
+    bit_or (bit_or (expand3_64_l2_spec x) ey2) ez2
+
+-- Bit-deposit reference spec matching _pdep_u64(v & 0x1fffff, 0x1249249249249249):
+-- bit i is true iff i < 63, i % 3 == 0, and bit (i / 3) of v is true.
+abbrev pub pdep3_bit : ℕ → ℕ → Bool
+pdep3_bit v i = ltb i 63 && eqb (i % 3) 0 && test_bit v (i / 3)

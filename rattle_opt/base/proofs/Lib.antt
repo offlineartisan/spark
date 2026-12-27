@@ -1,0 +1,88 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+use Rattle.spark_base.crate.needs
+from Rattle.spark_base.specs use
+    expand2_u64, pdep3_bit,
+    spark_morton32_hi_spec, spark_morton32_lo_spec,
+    spark_morton64_l0_spec, spark_morton64_l1_spec, spark_morton64_l2_spec
+from native.Bits use
+    digit_laws, test_bit, test_bit-div-two-pow, test_bit-mod-two-pow, test_bit-mul-two-pow
+from native.Bool use eqb, ltb
+from native.List use elements, get_elem?-eq-get_or, get_or, length, length-set, set
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+from std.Option use none, some
+
+pub ruleset default_tactic = (with_elements, auto, elements)
+
+pub spark_morton32_batch_base-m32_base-preserved {𝓁} : needs.spark_morton32_batch_base-m32_base-preserved-goal {𝓁}
+spark_morton32_batch_base-m32_base-preserved known =
+    let i = known.m32_base.i in
+    let prev_lo = known.m32_base.invariant.3 in
+    let prev_hi = known.m32_base.invariant.4 in
+    let hlo_len : length (set known.m32_base.out_lo i known.spark_morton32_lo_scalar-out_lo.result) ≡ known.len-n.result =
+        length-set known.m32_base.out_lo i known.spark_morton32_lo_scalar-out_lo.result ∙ known.m32_base.invariant.1 in
+    let hhi_len : length (set known.m32_base.out_hi i known.spark_morton32_hi_scalar-out_hi.result) ≡ known.len-n.result =
+        length-set known.m32_base.out_hi i known.spark_morton32_hi_scalar-out_hi.result ∙ known.m32_base.invariant.2 in
+    let hx : known.element-x.value ≡ get_or known.args.x.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-x.is ∙ get_elem?-eq-get_or known.args.x.now 0 omega) in
+    let hy : known.element-y.value ≡ get_or known.args.y.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-y.is ∙ get_elem?-eq-get_or known.args.y.now 0 omega) in
+    let hz : known.element-z.value ≡ get_or known.args.z.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-z.is ∙ get_elem?-eq-get_or known.args.z.now 0 omega) in
+    (omega, hlo_len, hhi_len,
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_lo k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton32_lo_scalar-out_lo.ensures.value, hx, hy, hz, eq_i)
+       ],
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_hi k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton32_hi_scalar-out_hi.ensures.value, hx, hy, hz, eq_i)
+       ])
+
+pub spark_morton64_batch_base-m64_base-preserved {𝓁} : needs.spark_morton64_batch_base-m64_base-preserved-goal {𝓁}
+spark_morton64_batch_base-m64_base-preserved known =
+    let i = known.m64_base.i in
+    let prev_0 = known.m64_base.invariant.4 in
+    let prev_1 = known.m64_base.invariant.5 in
+    let prev_2 = known.m64_base.invariant.6 in
+    let h0_len : length (set known.m64_base.out_l0 i known.spark_morton64_l0_scalar-out_l0.result) ≡ known.len-n.result =
+        length-set known.m64_base.out_l0 i known.spark_morton64_l0_scalar-out_l0.result ∙ known.m64_base.invariant.1 in
+    let h1_len : length (set known.m64_base.out_l1 i known.spark_morton64_l1_scalar-out_l1.result) ≡ known.len-n.result =
+        length-set known.m64_base.out_l1 i known.spark_morton64_l1_scalar-out_l1.result ∙ known.m64_base.invariant.2 in
+    let h2_len : length (set known.m64_base.out_l2 i known.spark_morton64_l2_scalar-out_l2.result) ≡ known.len-n.result =
+        length-set known.m64_base.out_l2 i known.spark_morton64_l2_scalar-out_l2.result ∙ known.m64_base.invariant.3 in
+    let hx : known.element-x.value ≡ get_or known.args.x.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-x.is ∙ get_elem?-eq-get_or known.args.x.now 0 omega) in
+    let hy : known.element-y.value ≡ get_or known.args.y.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-y.is ∙ get_elem?-eq-get_or known.args.y.now 0 omega) in
+    let hz : known.element-z.value ≡ get_or known.args.z.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-z.is ∙ get_elem?-eq-get_or known.args.z.now 0 omega) in
+    (omega, h0_len, h1_len, h2_len,
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_0 k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton64_l0_scalar-out_l0.ensures.value, hx, hy, hz, eq_i)
+       ],
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_1 k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton64_l1_scalar-out_l1.ensures.value, hx, hy, hz, eq_i)
+       ],
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_2 k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton64_l2_scalar-out_l2.ensures.value, hx, hy, hz, eq_i)
+       ])

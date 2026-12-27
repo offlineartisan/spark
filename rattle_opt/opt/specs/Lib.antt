@@ -1,0 +1,9 @@
+-- SPDX-License-Identifier: MIT
+-- Re-exports spark_base specifications with zero duplication.
+pub from Rattle.spark_base.specs use
+    U64_MOD, expand2_u64, expand3_32_hi_spec, expand3_32_lo_spec,
+    expand3_64_l0_spec, expand3_64_l1_spec, expand3_64_l2_spec,
+    morton64_spec, pdep3_bit, shl64, shr64,
+    spark_morton16_spec,
+    spark_morton32_hi_spec, spark_morton32_lo_spec,
+    spark_morton64_l0_spec, spark_morton64_l1_spec, spark_morton64_l2_spec

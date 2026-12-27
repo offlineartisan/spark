@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge exporting paired `*_base` and `*_opt` proved Rattle kernels for spark.
+
+use spark_base::{spark_morton16_batch_base, spark_morton32_batch_base, spark_morton64_batch_base};
+use spark_opt::{spark_morton16_batch_opt, spark_morton32_batch_opt, spark_morton64_batch_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spark_rattle_morton16_base(x: &[u64], y: &[u64], z: &[u64], out: &mut [u64])
+    requires { (length y.now ≡ length x.now) × (length z.now ≡ length x.now) × (length out.old ≡ length x.now) }
+{
+    spark_morton16_batch_base(x, y, z, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spark_rattle_morton16_opt(x: &[u64], y: &[u64], z: &[u64], out: &mut [u64])
+    requires { (length y.now ≡ length x.now) × (length z.now ≡ length x.now) × (length out.old ≡ length x.now) }
+{
+    spark_morton16_batch_opt(x, y, z, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spark_rattle_morton32_base(
+    x: &[u64], y: &[u64], z: &[u64], out_lo: &mut [u64], out_hi: &mut [u64],
+)
+    requires {
+        (length y.now ≡ length x.now)
+            × (length z.now ≡ length x.now)
+            × (length out_lo.old ≡ length x.now)
+            × (length out_hi.old ≡ length x.now)
+    }
+{
+    spark_morton32_batch_base(x, y, z, out_lo, out_hi);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spark_rattle_morton32_opt(
+    x: &[u64], y: &[u64], z: &[u64], out_lo: &mut [u64], out_hi: &mut [u64],
+)
+    requires {
+        (length y.now ≡ length x.now)
+            × (length z.now ≡ length x.now)
+            × (length out_lo.old ≡ length x.now)
+            × (length out_hi.old ≡ length x.now)
+    }
+{
+    spark_morton32_batch_opt(x, y, z, out_lo, out_hi);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spark_rattle_morton64_base(
+    x: &[u64], y: &[u64], z: &[u64],
+    out_l0: &mut [u64], out_l1: &mut [u64], out_l2: &mut [u64],
+)
+    requires {
+        (length y.now ≡ length x.now)
+            × (length z.now ≡ length x.now)
+            × (length out_l0.old ≡ length x.now)
+            × (length out_l1.old ≡ length x.now)
+            × (length out_l2.old ≡ length x.now)
+    }
+{
+    spark_morton64_batch_base(x, y, z, out_l0, out_l1, out_l2);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn spark_rattle_morton64_opt(
+    x: &[u64], y: &[u64], z: &[u64],
+    out_l0: &mut [u64], out_l1: &mut [u64], out_l2: &mut [u64],
+)
+    requires {
+        (length y.now ≡ length x.now)
+            × (length z.now ≡ length x.now)
+            × (length out_l0.old ≡ length x.now)
+            × (length out_l1.old ≡ length x.now)
+            × (length out_l2.old ≡ length x.now)
+    }
+{
+    spark_morton64_batch_opt(x, y, z, out_l0, out_l1, out_l2);
+}

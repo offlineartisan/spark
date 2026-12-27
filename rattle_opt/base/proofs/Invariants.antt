@@ -1,0 +1,41 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.spark_base.crate.given use
+    spark_morton32_batch_base-given, spark_morton64_batch_base-given
+from Rattle.spark_base.specs use
+    spark_morton32_hi_spec, spark_morton32_lo_spec,
+    spark_morton64_l0_spec, spark_morton64_l1_spec, spark_morton64_l2_spec
+from native.List use get_or, length
+from std.Path use ◌≡◌
+
+abbrev pub spark_morton32_batch_base {𝓁} : spark_morton32_batch_base-given {𝓁, _}
+spark_morton32_batch_base = record {
+  m32_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.out_lo.old ≡ now.n)
+      × (length now.out_hi.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          get_or now.out_lo.old k 0 ≡ spark_morton32_lo_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0))
+      × ((k : ℕ) → k < now.i →
+          get_or now.out_hi.old k 0 ≡ spark_morton32_hi_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0));
+  m32_base-measure = λ now. now.n - now.i;
+}
+
+abbrev pub spark_morton64_batch_base {𝓁} : spark_morton64_batch_base-given {𝓁, _}
+spark_morton64_batch_base = record {
+  m64_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.out_l0.old ≡ now.n)
+      × (length now.out_l1.old ≡ now.n)
+      × (length now.out_l2.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          get_or now.out_l0.old k 0 ≡ spark_morton64_l0_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0))
+      × ((k : ℕ) → k < now.i →
+          get_or now.out_l1.old k 0 ≡ spark_morton64_l1_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0))
+      × ((k : ℕ) → k < now.i →
+          get_or now.out_l2.old k 0 ≡ spark_morton64_l2_spec (get_or now.x.now k 0) (get_or now.y.now k 0) (get_or now.z.now k 0));
+  m64_base-measure = λ now. now.n - now.i;
+}

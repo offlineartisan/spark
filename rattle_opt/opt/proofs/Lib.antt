@@ -1,0 +1,285 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use bit_and, bit_or, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌-◌, ◌/◌, ◌<◌, ◌^◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use splat_lane_eq, u_bin_lane, u_splat_lane
+use Rattle.spark_opt.crate.needs
+from Rattle.spark_opt.specs use
+    U64_MOD, expand2_u64, shl64, shr64,
+    spark_morton32_hi_spec, spark_morton32_lo_spec,
+    spark_morton64_l0_spec, spark_morton64_l1_spec, spark_morton64_l2_spec
+from native.List use elements, get_elem?-eq-get_or, get_or, length, length-set, set
+from std.List use List, zip_with
+from std.Logic use inl, inr, ◌⊎◌
+from std.Option use none, some
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, elements, u_bin_lane, u_splat_lane, splat_lane_eq)
+
+and_lane :
+    (a b r : List ℕ) (l va vb : ℕ) →
+    r ≡ zip_with bit_and a b → l < length a → l < length b →
+    get_or a l 0 ≡ va → get_or b l 0 ≡ vb →
+    get_or r l 0 ≡ bit_and va vb
+and_lane a b r l va vb hr ha hb hva hvb =
+    u_bin_lane bit_and a b r l hr ha hb ∙ ap (λ x. bit_and x (get_or b l 0)) hva ∙ ap (bit_and va) hvb
+
+or_lane :
+    (a b r : List ℕ) (l va vb : ℕ) →
+    r ≡ zip_with bit_or a b → l < length a → l < length b →
+    get_or a l 0 ≡ va → get_or b l 0 ≡ vb →
+    get_or r l 0 ≡ bit_or va vb
+or_lane a b r l va vb hr ha hb hva hvb =
+    u_bin_lane bit_or a b r l hr ha hb ∙ ap (λ x. bit_or x (get_or b l 0)) hva ∙ ap (bit_or va) hvb
+
+shl_lane :
+    (a b r : List ℕ) (l va k : ℕ) →
+    r ≡ zip_with (λ x y. (x * (2 ^ (y % 64))) % U64_MOD) a b → l < length a → l < length b →
+    get_or a l 0 ≡ va → get_or b l 0 ≡ k → k < 64 →
+    get_or r l 0 ≡ shl64 va k
+shl_lane a b r l va k hr ha hb hva hvb hk =
+    u_bin_lane (λ x y. (x * (2 ^ (y % 64))) % U64_MOD) a b r l hr ha hb
+    ∙ ap (λ x. (x * (2 ^ (get_or b l 0 % 64))) % U64_MOD) hva
+    ∙ ap (λ y. (va * (2 ^ (y % 64))) % U64_MOD) hvb
+    ∙ ap (λ e. (va * (2 ^ e)) % U64_MOD) omega
+
+shr_lane :
+    (a b r : List ℕ) (l va k : ℕ) →
+    r ≡ zip_with (λ x y. x / (2 ^ (y % 64))) a b → l < length a → l < length b →
+    get_or a l 0 ≡ va → get_or b l 0 ≡ k → k < 64 →
+    get_or r l 0 ≡ shr64 va k
+shr_lane a b r l va k hr ha hb hva hvb hk =
+    u_bin_lane (λ x y. x / (2 ^ (y % 64))) a b r l hr ha hb
+    ∙ ap (λ x. x / (2 ^ (get_or b l 0 % 64))) hva
+    ∙ ap (λ y. va / (2 ^ (y % 64))) hvb
+    ∙ ap (λ e. va / (2 ^ e)) omega
+
+pub spark_morton32_batch_opt-m32_opt_main-preserved {𝓁} : needs.spark_morton32_batch_opt-m32_opt_main-preserved-goal {𝓁}
+spark_morton32_batch_opt-m32_opt_main-preserved known =
+    let i = known.m32_opt_main.i in
+    let prev_lo = known.m32_opt_main.invariant.3 in
+    let prev_hi = known.m32_opt_main.invariant.4 in
+    let step : (k : ℕ) → k < i + 4 →
+        (get_or known.borrow-store_u64x4.new k 0 ≡ spark_morton32_lo_spec (get_or known.args.x.now k 0) (get_or known.args.y.now k 0) (get_or known.args.z.now k 0))
+        × (get_or known.borrow-store_u64x4-2.new k 0 ≡ spark_morton32_hi_spec (get_or known.args.x.now k 0) (get_or known.args.y.now k 0) (get_or known.args.z.now k 0)) =
+      λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ (known.store_u64x4.ensures.before k lt_i ∙ prev_lo k lt_i,
+                         known.store_u64x4-2.ensures.before k lt_i ∙ prev_hi k lt_i)
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 4 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hm21 = u_splat_lane 4 2097151 l known.splat-m21.result known.splat-m21.ensures.value hl in
+              let hs1 = u_splat_lane 4 1 l known.splat-s1.result known.splat-s1.ensures.value hl in
+              let hs2 = u_splat_lane 4 2 l known.splat-s2.result known.splat-s2.ensures.value hl in
+              let hs21 = u_splat_lane 4 21 l known.splat-s21.result known.splat-s21.ensures.value hl in
+              let hs62 = u_splat_lane 4 62 l known.splat-s62.result known.splat-s62.ensures.value hl in
+              let hs63 = u_splat_lane 4 63 l known.splat-s63.result known.splat-s63.ensures.value hl in
+              let vx = get_or known.args.x.now k 0 in
+              let vy = get_or known.args.y.now k 0 in
+              let vz = get_or known.args.z.now k 0 in
+              let hvx = known.load_u64x4-vx.ensures.value l hl ∙ ap (λ idx. get_or known.args.x.now idx 0) hk in
+              let hvy = known.load_u64x4-vy.ensures.value l hl ∙ ap (λ idx. get_or known.args.y.now idx 0) hk in
+              let hvz = known.load_u64x4-vz.ensures.value l hl ∙ ap (λ idx. get_or known.args.z.now idx 0) hk in
+
+              let hxm = and_lane _ _ _ l vx 2097151 known.bitand.ensures.value omega omega hvx hm21 in
+              let hxp = known.expand_bits2_u64x4-ex_lo_p.ensures.value l hl ∙ ap expand2_u64 hxm in
+              let hxs = shr_lane _ _ _ l vx 21 known.shr.ensures.value omega omega hvx hs21 omega in
+              let hxhp = known.expand_bits2_u64x4-ex_hi_p.ensures.value l hl ∙ ap expand2_u64 hxs in
+              let hxsh = shl_lane _ _ _ l (expand2_u64 (shr64 vx 21)) 63 known.shl.ensures.value omega omega hxhp hs63 omega in
+              let hxlo = or_lane _ _ _ l (expand2_u64 (bit_and vx 2097151)) (shl64 (expand2_u64 (shr64 vx 21)) 63) known.bitor-ex_lo.ensures.value omega omega hxp hxsh in
+              let hxhi = shr_lane _ _ _ l (expand2_u64 (shr64 vx 21)) 1 known.shr-ex_hi.ensures.value omega omega hxhp hs1 omega in
+
+              let hym = and_lane _ _ _ l vy 2097151 known.bitand-2.ensures.value omega omega hvy hm21 in
+              let hyp = known.expand_bits2_u64x4-ey_lo_p.ensures.value l hl ∙ ap expand2_u64 hym in
+              let hys = shr_lane _ _ _ l vy 21 known.shr-2.ensures.value omega omega hvy hs21 omega in
+              let hyhp = known.expand_bits2_u64x4-ey_hi_p.ensures.value l hl ∙ ap expand2_u64 hys in
+              let hysh = shl_lane _ _ _ l (expand2_u64 (shr64 vy 21)) 63 known.shl-2.ensures.value omega omega hyhp hs63 omega in
+              let hylo = or_lane _ _ _ l (expand2_u64 (bit_and vy 2097151)) (shl64 (expand2_u64 (shr64 vy 21)) 63) known.bitor-ey_lo.ensures.value omega omega hyp hysh in
+              let hyhi = shr_lane _ _ _ l (expand2_u64 (shr64 vy 21)) 1 known.shr-ey_hi.ensures.value omega omega hyhp hs1 omega in
+
+              let hzm = and_lane _ _ _ l vz 2097151 known.bitand-3.ensures.value omega omega hvz hm21 in
+              let hzp = known.expand_bits2_u64x4-ez_lo_p.ensures.value l hl ∙ ap expand2_u64 hzm in
+              let hzs = shr_lane _ _ _ l vz 21 known.shr-3.ensures.value omega omega hvz hs21 omega in
+              let hzhp = known.expand_bits2_u64x4-ez_hi_p.ensures.value l hl ∙ ap expand2_u64 hzs in
+              let hzsh = shl_lane _ _ _ l (expand2_u64 (shr64 vz 21)) 63 known.shl-3.ensures.value omega omega hzhp hs63 omega in
+              let hzlo = or_lane _ _ _ l (expand2_u64 (bit_and vz 2097151)) (shl64 (expand2_u64 (shr64 vz 21)) 63) known.bitor-ez_lo.ensures.value omega omega hzp hzsh in
+              let hzhi = shr_lane _ _ _ l (expand2_u64 (shr64 vz 21)) 1 known.shr-ez_hi.ensures.value omega omega hzhp hs1 omega in
+
+              let hylo1 = shl_lane _ _ _ l _ 1 known.shl-4.ensures.value omega omega hylo hs1 omega in
+              let hxy = or_lane _ _ _ l _ _ known.bitor.ensures.value omega omega hxlo hylo1 in
+              let hzlo2 = shl_lane _ _ _ l _ 2 known.shl-5.ensures.value omega omega hzlo hs2 omega in
+              let hlo = or_lane _ _ _ l _ _ known.bitor-lo.ensures.value omega omega hxy hzlo2 in
+
+              let hyhi1 = shl_lane _ _ _ l _ 1 known.shl-6.ensures.value omega omega hyhi hs1 omega in
+              let hylos = shr_lane _ _ _ l _ 63 known.shr-4.ensures.value omega omega hylo hs63 omega in
+              let heyh = or_lane _ _ _ l _ _ known.bitor-2.ensures.value omega omega hyhi1 hylos in
+              let hxyh = or_lane _ _ _ l _ _ known.bitor-3.ensures.value omega omega hxhi heyh in
+              let hzhi2 = shl_lane _ _ _ l _ 2 known.shl-7.ensures.value omega omega hzhi hs2 omega in
+              let hzlos = shr_lane _ _ _ l _ 62 known.shr-5.ensures.value omega omega hzlo hs62 omega in
+              let hezh = or_lane _ _ _ l _ _ known.bitor-4.ensures.value omega omega hzhi2 hzlos in
+              let hhi = or_lane _ _ _ l _ _ known.bitor-hi.ensures.value omega omega hxyh hezh in
+
+              let hst_lo = ap (λ idx. get_or known.borrow-store_u64x4.new idx 0) (sym hk) ∙ known.store_u64x4.ensures.inside l hl in
+              let hst_hi = ap (λ idx. get_or known.borrow-store_u64x4-2.new idx 0) (sym hk) ∙ known.store_u64x4-2.ensures.inside l hl in
+              (hst_lo ∙ hlo, hst_hi ∙ hhi)
+        ] in
+    (omega, omega, omega, λ k hlt. (step k omega).0, λ k hlt. (step k omega).1)
+
+pub spark_morton32_batch_opt-m32_opt_tail-preserved {𝓁} : needs.spark_morton32_batch_opt-m32_opt_tail-preserved-goal {𝓁}
+spark_morton32_batch_opt-m32_opt_tail-preserved known =
+    let i = known.m32_opt_tail.i in
+    let prev_lo = known.m32_opt_tail.invariant.3 in
+    let prev_hi = known.m32_opt_tail.invariant.4 in
+    let hlo_len : length (set known.m32_opt_tail.out_lo i known.spark_morton32_lo_scalar-out_lo.result) ≡ known.len-n.result =
+        length-set known.m32_opt_tail.out_lo i known.spark_morton32_lo_scalar-out_lo.result ∙ known.m32_opt_tail.invariant.1 in
+    let hhi_len : length (set known.m32_opt_tail.out_hi i known.spark_morton32_hi_scalar-out_hi.result) ≡ known.len-n.result =
+        length-set known.m32_opt_tail.out_hi i known.spark_morton32_hi_scalar-out_hi.result ∙ known.m32_opt_tail.invariant.2 in
+    let hx : known.element-x.value ≡ get_or known.args.x.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-x.is ∙ get_elem?-eq-get_or known.args.x.now 0 omega) in
+    let hy : known.element-y.value ≡ get_or known.args.y.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-y.is ∙ get_elem?-eq-get_or known.args.y.now 0 omega) in
+    let hz : known.element-z.value ≡ get_or known.args.z.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-z.is ∙ get_elem?-eq-get_or known.args.z.now 0 omega) in
+    (omega, hlo_len, hhi_len,
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_lo k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton32_lo_scalar-out_lo.ensures.value, hx, hy, hz, eq_i)
+       ],
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_hi k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton32_hi_scalar-out_hi.ensures.value, hx, hy, hz, eq_i)
+       ])
+
+pub spark_morton64_batch_opt-m64_opt_main-preserved {𝓁} : needs.spark_morton64_batch_opt-m64_opt_main-preserved-goal {𝓁}
+spark_morton64_batch_opt-m64_opt_main-preserved known =
+    let i = known.m64_opt_main.i in
+    let prev_0 = known.m64_opt_main.invariant.4 in
+    let prev_1 = known.m64_opt_main.invariant.5 in
+    let prev_2 = known.m64_opt_main.invariant.6 in
+    let step : (k : ℕ) → k < i + 4 →
+        (get_or known.borrow-store_u64x4.new k 0 ≡ spark_morton64_l0_spec (get_or known.args.x.now k 0) (get_or known.args.y.now k 0) (get_or known.args.z.now k 0))
+        × (get_or known.borrow-store_u64x4-2.new k 0 ≡ spark_morton64_l1_spec (get_or known.args.x.now k 0) (get_or known.args.y.now k 0) (get_or known.args.z.now k 0))
+        × (get_or known.borrow-store_u64x4-3.new k 0 ≡ spark_morton64_l2_spec (get_or known.args.x.now k 0) (get_or known.args.y.now k 0) (get_or known.args.z.now k 0)) =
+      λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ (known.store_u64x4.ensures.before k lt_i ∙ prev_0 k lt_i,
+                         known.store_u64x4-2.ensures.before k lt_i ∙ prev_1 k lt_i,
+                         known.store_u64x4-3.ensures.before k lt_i ∙ prev_2 k lt_i)
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 4 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hm21 = u_splat_lane 4 2097151 l known.splat-m21.result known.splat-m21.ensures.value hl in
+              let hm1 = u_splat_lane 4 1 l known.splat-m1.result known.splat-m1.ensures.value hl in
+              let hs1 = u_splat_lane 4 1 l known.splat-s1.result known.splat-s1.ensures.value hl in
+              let hs2 = u_splat_lane 4 2 l known.splat-s2.result known.splat-s2.ensures.value hl in
+              let hs21 = u_splat_lane 4 21 l known.splat-s21.result known.splat-s21.ensures.value hl in
+              let hs42 = u_splat_lane 4 42 l known.splat-s42.result known.splat-s42.ensures.value hl in
+              let hs61 = u_splat_lane 4 61 l known.splat-s61.result known.splat-s61.ensures.value hl in
+              let hs62 = u_splat_lane 4 62 l known.splat-s62.result known.splat-s62.ensures.value hl in
+              let hs63 = u_splat_lane 4 63 l known.splat-s63.result known.splat-s63.ensures.value hl in
+              let vx = get_or known.args.x.now k 0 in
+              let vy = get_or known.args.y.now k 0 in
+              let vz = get_or known.args.z.now k 0 in
+              let hvx = known.load_u64x4-vx.ensures.value l hl ∙ ap (λ idx. get_or known.args.x.now idx 0) hk in
+              let hvy = known.load_u64x4-vy.ensures.value l hl ∙ ap (λ idx. get_or known.args.y.now idx 0) hk in
+              let hvz = known.load_u64x4-vz.ensures.value l hl ∙ ap (λ idx. get_or known.args.z.now idx 0) hk in
+
+              let hxc0 = known.expand_bits2_u64x4-xc0.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l vx 2097151 known.bitand.ensures.value omega omega hvx hm21) in
+              let hxc1 = known.expand_bits2_u64x4-xc1.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 2097151 known.bitand-2.ensures.value omega omega (shr_lane _ _ _ l vx 21 known.shr.ensures.value omega omega hvx hs21 omega) hm21) in
+              let hxc2 = known.expand_bits2_u64x4-xc2.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 2097151 known.bitand-3.ensures.value omega omega (shr_lane _ _ _ l vx 42 known.shr-2.ensures.value omega omega hvx hs42 omega) hm21) in
+              let hxc3 = known.expand_bits2_u64x4-xc3.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 1 known.bitand-4.ensures.value omega omega (shr_lane _ _ _ l vx 63 known.shr-3.ensures.value omega omega hvx hs63 omega) hm1) in
+              let hax0 = or_lane _ _ _ l _ _ known.bitor-ax0.ensures.value omega omega hxc0 (shl_lane _ _ _ l _ 63 known.shl.ensures.value omega omega hxc1 hs63 omega) in
+              let hax1 = or_lane _ _ _ l _ _ known.bitor-ax1.ensures.value omega omega (shr_lane _ _ _ l _ 1 known.shr-4.ensures.value omega omega hxc1 hs1 omega) (shl_lane _ _ _ l _ 62 known.shl-2.ensures.value omega omega hxc2 hs62 omega) in
+              let hax2 = or_lane _ _ _ l _ _ known.bitor-ax2.ensures.value omega omega (shr_lane _ _ _ l _ 2 known.shr-5.ensures.value omega omega hxc2 hs2 omega) (shl_lane _ _ _ l _ 61 known.shl-3.ensures.value omega omega hxc3 hs61 omega) in
+
+              let hyc0 = known.expand_bits2_u64x4-yc0.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l vy 2097151 known.bitand-5.ensures.value omega omega hvy hm21) in
+              let hyc1 = known.expand_bits2_u64x4-yc1.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 2097151 known.bitand-6.ensures.value omega omega (shr_lane _ _ _ l vy 21 known.shr-6.ensures.value omega omega hvy hs21 omega) hm21) in
+              let hyc2 = known.expand_bits2_u64x4-yc2.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 2097151 known.bitand-7.ensures.value omega omega (shr_lane _ _ _ l vy 42 known.shr-7.ensures.value omega omega hvy hs42 omega) hm21) in
+              let hyc3 = known.expand_bits2_u64x4-yc3.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 1 known.bitand-8.ensures.value omega omega (shr_lane _ _ _ l vy 63 known.shr-8.ensures.value omega omega hvy hs63 omega) hm1) in
+              let hay0 = or_lane _ _ _ l _ _ known.bitor-ay0.ensures.value omega omega hyc0 (shl_lane _ _ _ l _ 63 known.shl-4.ensures.value omega omega hyc1 hs63 omega) in
+              let hay1 = or_lane _ _ _ l _ _ known.bitor-ay1.ensures.value omega omega (shr_lane _ _ _ l _ 1 known.shr-9.ensures.value omega omega hyc1 hs1 omega) (shl_lane _ _ _ l _ 62 known.shl-5.ensures.value omega omega hyc2 hs62 omega) in
+              let hay2 = or_lane _ _ _ l _ _ known.bitor-ay2.ensures.value omega omega (shr_lane _ _ _ l _ 2 known.shr-10.ensures.value omega omega hyc2 hs2 omega) (shl_lane _ _ _ l _ 61 known.shl-6.ensures.value omega omega hyc3 hs61 omega) in
+
+              let hzc0 = known.expand_bits2_u64x4-zc0.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l vz 2097151 known.bitand-9.ensures.value omega omega hvz hm21) in
+              let hzc1 = known.expand_bits2_u64x4-zc1.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 2097151 known.bitand-10.ensures.value omega omega (shr_lane _ _ _ l vz 21 known.shr-11.ensures.value omega omega hvz hs21 omega) hm21) in
+              let hzc2 = known.expand_bits2_u64x4-zc2.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 2097151 known.bitand-11.ensures.value omega omega (shr_lane _ _ _ l vz 42 known.shr-12.ensures.value omega omega hvz hs42 omega) hm21) in
+              let hzc3 = known.expand_bits2_u64x4-zc3.ensures.value l hl ∙ ap expand2_u64 (and_lane _ _ _ l _ 1 known.bitand-12.ensures.value omega omega (shr_lane _ _ _ l vz 63 known.shr-13.ensures.value omega omega hvz hs63 omega) hm1) in
+              let haz0 = or_lane _ _ _ l _ _ known.bitor-az0.ensures.value omega omega hzc0 (shl_lane _ _ _ l _ 63 known.shl-7.ensures.value omega omega hzc1 hs63 omega) in
+              let haz1 = or_lane _ _ _ l _ _ known.bitor-az1.ensures.value omega omega (shr_lane _ _ _ l _ 1 known.shr-14.ensures.value omega omega hzc1 hs1 omega) (shl_lane _ _ _ l _ 62 known.shl-8.ensures.value omega omega hzc2 hs62 omega) in
+              let haz2 = or_lane _ _ _ l _ _ known.bitor-az2.ensures.value omega omega (shr_lane _ _ _ l _ 2 known.shr-15.ensures.value omega omega hzc2 hs2 omega) (shl_lane _ _ _ l _ 61 known.shl-9.ensures.value omega omega hzc3 hs61 omega) in
+
+              let hl0 = or_lane _ _ _ l _ _ known.bitor-l0.ensures.value omega omega
+                          (or_lane _ _ _ l _ _ known.bitor.ensures.value omega omega hax0 (shl_lane _ _ _ l _ 1 known.shl-10.ensures.value omega omega hay0 hs1 omega))
+                          (shl_lane _ _ _ l _ 2 known.shl-11.ensures.value omega omega haz0 hs2 omega) in
+              let hl1 = or_lane _ _ _ l _ _ known.bitor-l1.ensures.value omega omega
+                          (or_lane _ _ _ l _ _ known.bitor-3.ensures.value omega omega hax1
+                             (or_lane _ _ _ l _ _ known.bitor-2.ensures.value omega omega
+                                (shl_lane _ _ _ l _ 1 known.shl-12.ensures.value omega omega hay1 hs1 omega)
+                                (shr_lane _ _ _ l _ 63 known.shr-16.ensures.value omega omega hay0 hs63 omega)))
+                          (or_lane _ _ _ l _ _ known.bitor-4.ensures.value omega omega
+                             (shl_lane _ _ _ l _ 2 known.shl-13.ensures.value omega omega haz1 hs2 omega)
+                             (shr_lane _ _ _ l _ 62 known.shr-17.ensures.value omega omega haz0 hs62 omega)) in
+              let hl2 = or_lane _ _ _ l _ _ known.bitor-l2.ensures.value omega omega
+                          (or_lane _ _ _ l _ _ known.bitor-6.ensures.value omega omega hax2
+                             (or_lane _ _ _ l _ _ known.bitor-5.ensures.value omega omega
+                                (shl_lane _ _ _ l _ 1 known.shl-14.ensures.value omega omega hay2 hs1 omega)
+                                (shr_lane _ _ _ l _ 63 known.shr-18.ensures.value omega omega hay1 hs63 omega)))
+                          (or_lane _ _ _ l _ _ known.bitor-7.ensures.value omega omega
+                             (shl_lane _ _ _ l _ 2 known.shl-15.ensures.value omega omega haz2 hs2 omega)
+                             (shr_lane _ _ _ l _ 62 known.shr-19.ensures.value omega omega haz1 hs62 omega)) in
+
+              let hst0 = ap (λ idx. get_or known.borrow-store_u64x4.new idx 0) (sym hk) ∙ known.store_u64x4.ensures.inside l hl in
+              let hst1 = ap (λ idx. get_or known.borrow-store_u64x4-2.new idx 0) (sym hk) ∙ known.store_u64x4-2.ensures.inside l hl in
+              let hst2 = ap (λ idx. get_or known.borrow-store_u64x4-3.new idx 0) (sym hk) ∙ known.store_u64x4-3.ensures.inside l hl in
+              (hst0 ∙ hl0, hst1 ∙ hl1, hst2 ∙ hl2)
+        ] in
+    (omega, omega, omega, omega, λ k hlt. (step k omega).0, λ k hlt. (step k omega).1, λ k hlt. (step k omega).2)
+
+pub spark_morton64_batch_opt-m64_opt_tail-preserved {𝓁} : needs.spark_morton64_batch_opt-m64_opt_tail-preserved-goal {𝓁}
+spark_morton64_batch_opt-m64_opt_tail-preserved known =
+    let i = known.m64_opt_tail.i in
+    let prev_0 = known.m64_opt_tail.invariant.4 in
+    let prev_1 = known.m64_opt_tail.invariant.5 in
+    let prev_2 = known.m64_opt_tail.invariant.6 in
+    let h0_len : length (set known.m64_opt_tail.out_l0 i known.spark_morton64_l0_scalar-out_l0.result) ≡ known.len-n.result =
+        length-set known.m64_opt_tail.out_l0 i known.spark_morton64_l0_scalar-out_l0.result ∙ known.m64_opt_tail.invariant.1 in
+    let h1_len : length (set known.m64_opt_tail.out_l1 i known.spark_morton64_l1_scalar-out_l1.result) ≡ known.len-n.result =
+        length-set known.m64_opt_tail.out_l1 i known.spark_morton64_l1_scalar-out_l1.result ∙ known.m64_opt_tail.invariant.2 in
+    let h2_len : length (set known.m64_opt_tail.out_l2 i known.spark_morton64_l2_scalar-out_l2.result) ≡ known.len-n.result =
+        length-set known.m64_opt_tail.out_l2 i known.spark_morton64_l2_scalar-out_l2.result ∙ known.m64_opt_tail.invariant.3 in
+    let hx : known.element-x.value ≡ get_or known.args.x.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-x.is ∙ get_elem?-eq-get_or known.args.x.now 0 omega) in
+    let hy : known.element-y.value ≡ get_or known.args.y.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-y.is ∙ get_elem?-eq-get_or known.args.y.now 0 omega) in
+    let hz : known.element-z.value ≡ get_or known.args.z.now i 0 =
+        ap (λ opt. elim opt [ none ↦ 0 | some v ↦ v ]) (sym known.element-z.is ∙ get_elem?-eq-get_or known.args.z.now 0 omega) in
+    (omega, h0_len, h1_len, h2_len,
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_0 k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton64_l0_scalar-out_l0.ensures.value, hx, hy, hz, eq_i)
+       ],
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_1 k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton64_l1_scalar-out_l1.ensures.value, hx, hy, hz, eq_i)
+       ],
+     λ k hlt.
+       let c : (k < i) ⊎ (k ≡ i) = omega in
+       elim c [
+         | inl lt_i ↦ grind (elements, prev_2 k lt_i)
+         | inr eq_i ↦ grind (elements, known.spark_morton64_l2_scalar-out_l2.ensures.value, hx, hy, hz, eq_i)
+       ])
